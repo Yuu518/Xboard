@@ -864,7 +864,7 @@ class SingBox extends AbstractProtocol
             'tag' => $server['name'],
             'server' => $server['host'],
             'server_port' => $server['port'],
-            'version' => $version,
+            'version' => $version === 6 ? 6 : 4,
             'psk' => $password,
         ];
 

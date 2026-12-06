@@ -720,13 +720,14 @@ class ClashMeta extends AbstractProtocol
     public static function buildSnell($password, $server)
     {
         $protocol_settings = data_get($server, 'protocol_settings', []);
+        $version = (int) data_get($protocol_settings, 'version', 5);
         $array = [
             'name' => $server['name'],
             'type' => 'snell',
             'server' => $server['host'],
             'port' => $server['port'],
             'psk' => $password,
-            'version' => (int) data_get($protocol_settings, 'version', 5),
+            'version' => $version,
             'udp' => true,
         ];
 
@@ -734,7 +735,7 @@ class ClashMeta extends AbstractProtocol
             $array['reuse'] = true;
         }
 
-        if (data_get($protocol_settings, 'obfs_mode') === 'http') {
+        if ($version !== 6 && data_get($protocol_settings, 'obfs_mode') === 'http') {
             $array['obfs-opts'] = array_filter([
                 'mode' => 'http',
                 'host' => data_get($protocol_settings, 'obfs_host'),
