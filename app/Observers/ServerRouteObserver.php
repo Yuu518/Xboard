@@ -8,6 +8,8 @@ use App\Services\NodeSyncService;
 
 class ServerRouteObserver
 {
+    public bool $afterCommit = true;
+
     public function updated(ServerRoute $route): void
     {
         $this->notifyAffectedNodes($route->id);
@@ -20,9 +22,10 @@ class ServerRouteObserver
 
     private function notifyAffectedNodes(int $routeId): void
     {
-        $servers = Server::where('show', 1)->get()->filter(
-            fn ($s) => in_array($routeId, $s->route_ids ?? [])
-        );
+        $servers = Server::whereNotNull('route_ids')
+            ->select(['id', 'route_ids'])
+            ->get()
+            ->filter(fn ($s) => in_array($routeId, array_map('intval', $s->route_ids ?? []), true));
 
         foreach ($servers as $server) {
             NodeSyncService::notifyConfigUpdated($server->id);
