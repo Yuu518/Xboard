@@ -167,17 +167,19 @@ class ServerService
     public static function processTrafficReport(Server $node, array $traffic, string $stream, int $sequence): void
     {
         DB::transaction(function () use ($node, $traffic, $stream, $sequence) {
+            $now = time();
             $key = ['node_id' => $node->id, 'stream' => $stream];
             $receipts = DB::table('v2_server_traffic_cursor')->where($key);
-            DB::table('v2_server_traffic_cursor')->insertOrIgnore($key + ['sequence' => $sequence - 1]);
+            DB::table('v2_server_traffic_cursor')->insertOrIgnore($key + ['sequence' => $sequence - 1, 'updated_at' => $now]);
             $last = (int) $receipts->lockForUpdate()->value('sequence');
             if ($sequence <= $last) {
+                $receipts->update(['updated_at' => $now]);
                 return;
             }
             abort_unless($sequence === $last + 1, 409, 'Unexpected traffic report sequence');
 
             self::processTraffic($node, $traffic, true);
-            $receipts->update(['sequence' => $sequence]);
+            $receipts->update(['sequence' => $sequence, 'updated_at' => $now]);
         }, 3);
     }
 

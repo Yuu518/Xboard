@@ -51,11 +51,32 @@ class StatUserJob implements ShouldQueue
             ? strtotime(date('Y-m-01'))
             : strtotime(date('Y-m-d'));
 
-        foreach ($this->data as $uid => $v) {
+        if (empty($this->data)) {
+            return;
+        }
+
+        $driver = DB::connection()->getDriverName();
+        if ($driver === 'sqlite') {
+            foreach ($this->data as $uid => $v) {
+                try {
+                    $this->processUserStatForSqlite((int) $uid, $v, $recordAt);
+                } catch (\Exception $e) {
+                    Log::error('StatUserJob failed for user ' . $uid . ': ' . $e->getMessage());
+                    throw $e;
+                }
+            }
+            return;
+        }
+
+        foreach (array_chunk($this->data, 250, true) as $chunk) {
             try {
-                $this->processUserStat($uid, $v, $recordAt);
+                if ($driver === 'pgsql') {
+                    $this->processUserStatBatchForPostgres($chunk, $recordAt);
+                } else {
+                    $this->processUserStatBatchForOtherDatabases($chunk, $recordAt);
+                }
             } catch (\Exception $e) {
-                Log::error('StatUserJob failed for user ' . $uid . ': ' . $e->getMessage());
+                Log::error('StatUserJob batch failed: ' . $e->getMessage());
                 throw $e;
             }
         }
@@ -75,7 +96,7 @@ class StatUserJob implements ShouldQueue
 
     protected function processUserStatForSqlite(int $uid, array $v, int $recordAt): void
     {
-        DB::transaction(function () use ($uid, $v, $recordAt) {
+        $apply = function () use ($uid, $v, $recordAt) {
             $existingRecord = StatUser::where([
                 'user_id' => $uid,
                 'server_rate' => $this->server['rate'],
@@ -101,7 +122,71 @@ class StatUserJob implements ShouldQueue
                     'updated_at' => time(),
                 ]);
             }
-        }, 3);
+        };
+
+        if (DB::transactionLevel() > 0) {
+            $apply();
+        } else {
+            DB::transaction($apply, 3);
+        }
+    }
+
+    protected function processUserStatBatchForOtherDatabases(array $chunk, int $recordAt): void
+    {
+        $now = time();
+        $rows = [];
+        foreach ($chunk as $uid => $v) {
+            $rows[] = [
+                'user_id' => (int) $uid,
+                'server_rate' => $this->server['rate'],
+                'record_at' => $recordAt,
+                'record_type' => $this->recordType,
+                'u' => intval($v[0] * $this->server['rate']),
+                'd' => intval($v[1] * $this->server['rate']),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        StatUser::upsert(
+            $rows,
+            ['user_id', 'server_rate', 'record_at', 'record_type'],
+            [
+                'u' => DB::raw("u + VALUES(u)"),
+                'd' => DB::raw("d + VALUES(d)"),
+                'updated_at' => $now,
+            ]
+        );
+    }
+
+    protected function processUserStatBatchForPostgres(array $chunk, int $recordAt): void
+    {
+        $table = (new StatUser())->getTable();
+        $now = time();
+        $placeholders = [];
+        $bindings = [];
+
+        foreach ($chunk as $uid => $v) {
+            $placeholders[] = '(?, ?, ?, ?, ?, ?, ?, ?)';
+            $bindings[] = (int) $uid;
+            $bindings[] = $this->server['rate'];
+            $bindings[] = $recordAt;
+            $bindings[] = $this->recordType;
+            $bindings[] = intval($v[0] * $this->server['rate']);
+            $bindings[] = intval($v[1] * $this->server['rate']);
+            $bindings[] = $now;
+            $bindings[] = $now;
+        }
+
+        $sql = "INSERT INTO {$table} (user_id, server_rate, record_at, record_type, u, d, created_at, updated_at)
+                VALUES " . implode(', ', $placeholders) . "
+                ON CONFLICT (user_id, server_rate, record_at)
+                DO UPDATE SET
+                    u = {$table}.u + EXCLUDED.u,
+                    d = {$table}.d + EXCLUDED.d,
+                    updated_at = EXCLUDED.updated_at";
+
+        DB::statement($sql, $bindings);
     }
 
     protected function processUserStatForOtherDatabases(int $uid, array $v, int $recordAt): void

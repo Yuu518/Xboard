@@ -92,7 +92,7 @@ class StatServerJob implements ShouldQueue
 
     protected function processServerStatForSqlite(int $u, int $d, int $recordAt): void
     {
-        DB::transaction(function () use ($u, $d, $recordAt) {
+        $apply = function () use ($u, $d, $recordAt) {
             $existingRecord = StatServer::where([
                 'record_at' => $recordAt,
                 'server_id' => $this->server['id'],
@@ -118,7 +118,13 @@ class StatServerJob implements ShouldQueue
                     'updated_at' => time(),
                 ]);
             }
-        }, 3);
+        };
+
+        if (DB::transactionLevel() > 0) {
+            $apply();
+        } else {
+            DB::transaction($apply, 3);
+        }
     }
 
     protected function processServerStatForOtherDatabases(int $u, int $d, int $recordAt): void
