@@ -385,6 +385,21 @@ class ServerHandshakeTest extends TestCase
         $this->assertSame('native', $tuicConfig['udp_relay_mode']);
     }
 
+    public function test_v2_handshake_reports_disabled_vs_unavailable_reason(): void
+    {
+        admin_setting(['server_ws_enable' => 0]);
+        $this->postJson('/api/v2/server/handshake', ['token' => 'server-token'])
+            ->assertOk()
+            ->assertJsonPath('websocket.enabled', false)
+            ->assertJsonPath('websocket.reason', 'disabled');
+
+        admin_setting(['server_ws_enable' => 1]);
+        $this->postJson('/api/v2/server/handshake', ['token' => 'server-token'])
+            ->assertOk()
+            ->assertJsonPath('websocket.enabled', false)
+            ->assertJsonPath('websocket.reason', 'unavailable');
+    }
+
     private function makeServer(): Server
     {
         return Server::create([

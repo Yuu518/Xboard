@@ -20,9 +20,11 @@ class ServerController extends Controller
      */
     public function handshake(Request $request): JsonResponse
     {
-        $websocket = ['enabled' => false];
-
-        if ((bool) admin_setting('server_ws_enable', 1) && Cache::has(NodeWorker::HEARTBEAT_CACHE_KEY)) {
+        if (!(bool) admin_setting('server_ws_enable', 1)) {
+            $websocket = ['enabled' => false, 'reason' => 'disabled'];
+        } elseif (!Cache::has(NodeWorker::HEARTBEAT_CACHE_KEY)) {
+            $websocket = ['enabled' => false, 'reason' => 'unavailable'];
+        } else {
             $customUrl = trim((string) admin_setting('server_ws_url', ''));
 
             if ($customUrl !== '') {
