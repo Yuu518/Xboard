@@ -109,16 +109,20 @@ class MachineController extends Controller
 
     private function authenticateMachine(Request $request): ServerMachine
     {
+        $bearer = $request->bearerToken();
+        if ($bearer !== null && $bearer !== '' && !$request->filled('token')) {
+            $request->merge(['token' => $bearer]);
+        }
+
         $request->validate([
             'machine_id' => 'required|integer',
             'token' => 'required|string',
         ]);
 
-        $machine = ServerMachine::where('id', $request->input('machine_id'))
-            ->where('token', $request->input('token'))
-            ->first();
+        $machine = ServerMachine::find((int) $request->input('machine_id'));
+        $token = (string) $request->input('token');
 
-        if (!$machine || !$machine->is_active) {
+        if (!$machine || !$machine->is_active || $machine->token === '' || !hash_equals((string) $machine->token, $token)) {
             abort(403, 'Machine not found or disabled', ['X-Xboard-Machine-State' => 'unavailable']);
         }
 

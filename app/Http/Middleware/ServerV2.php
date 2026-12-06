@@ -16,6 +16,11 @@ class ServerV2
 {
     public function handle(Request $request, Closure $next)
     {
+        $bearer = $request->bearerToken();
+        if ($bearer !== null && $bearer !== '' && !$request->filled('token')) {
+            $request->merge(['token' => $bearer]);
+        }
+
         if ($request->filled('machine_id')) {
             $this->authenticateByMachine($request);
         } else {
@@ -51,6 +56,9 @@ class ServerV2
         if (!$serverInfo) {
             throw new ApiException('Server does not exist');
         }
+        if ($serverInfo->enabled === false) {
+            throw new ApiException('Server is disabled', 403);
+        }
 
         $request->attributes->set('node_info', $serverInfo);
     }
@@ -65,11 +73,10 @@ class ServerV2
             'node_id' => $isHandshake ? 'nullable|integer' : 'required|integer',
         ]);
 
-        $machine = ServerMachine::where('id', $request->input('machine_id'))
-            ->where('token', $request->input('token'))
-            ->first();
+        $machine = ServerMachine::find((int) $request->input('machine_id'));
+        $token = (string) $request->input('token');
 
-        if (!$machine) {
+        if (!$machine || $machine->token === '' || !hash_equals((string) $machine->token, $token)) {
             throw new ApiException('Machine not found or invalid token', 401);
         }
 

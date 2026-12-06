@@ -136,13 +136,27 @@ class NodeWorker
     public function onWebSocketConnect(TcpConnection $conn, $httpMessage): void
     {
         $queryString = '';
+        $authorization = '';
         if (is_string($httpMessage)) {
-            $queryString = parse_url($httpMessage, PHP_URL_QUERY) ?? '';
+            $firstLine = strtok($httpMessage, "\r\n") ?: '';
+            $parts = explode(' ', $firstLine);
+            $requestUri = $parts[1] ?? $httpMessage;
+            $queryString = parse_url($requestUri, PHP_URL_QUERY) ?? '';
+            if (preg_match('/^Authorization:\s*Bearer\s+(.+)$/im', $httpMessage, $matches)) {
+                $authorization = trim($matches[1]);
+            }
         } elseif ($httpMessage instanceof \Workerman\Protocols\Http\Request) {
             $queryString = $httpMessage->queryString();
+            $header = (string) $httpMessage->header('authorization', '');
+            if (stripos($header, 'Bearer ') === 0) {
+                $authorization = trim(substr($header, 7));
+            }
         }
 
         parse_str($queryString, $params);
+        if (($params['token'] ?? '') === '' && $authorization !== '') {
+            $params['token'] = $authorization;
+        }
         $conn->syncNotifications = ($params['sync_mode'] ?? '') === 'notify';
         $conn->nodeListNotifications = ($params['nodes_mode'] ?? '') === 'notify';
 
@@ -176,7 +190,7 @@ class NodeWorker
         }
 
         $node = ServerService::getServer($nodeId, null);
-        if (!$node) {
+        if (!$node || $node->enabled === false) {
             $conn->close(json_encode([
                 'event' => 'error',
                 'data' => ['message' => 'node not found'],
@@ -211,11 +225,9 @@ class NodeWorker
         $machineId = (int) ($params['machine_id'] ?? 0);
         $token = $params['token'] ?? '';
 
-        $machine = ServerMachine::where('id', $machineId)
-            ->where('token', $token)
-            ->first();
+        $machine = ServerMachine::find($machineId);
 
-        if (!$machine || !$machine->is_active) {
+        if (!$machine || !$machine->is_active || $machine->token === '' || !hash_equals((string) $machine->token, (string) $token)) {
             $conn->close(json_encode([
                 'event' => 'error',
                 'data' => ['message' => 'invalid machine credentials'],

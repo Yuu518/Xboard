@@ -293,6 +293,32 @@ class ServerHandshakeTest extends TestCase
         }
     }
 
+    public function test_v2_handshake_accepts_bearer_token_and_rejects_disabled_node(): void
+    {
+        $this->withHeaders(['Authorization' => 'Bearer server-token'])
+            ->postJson('/api/v2/server/handshake')
+            ->assertOk()
+            ->assertJsonStructure(['websocket' => ['enabled']]);
+
+        $disabled = $this->makeServer();
+        $disabled->forceFill(['enabled' => false])->saveQuietly();
+        $this->withHeaders(['Authorization' => 'Bearer server-token'])
+            ->postJson('/api/v2/server/report', ['node_id' => $disabled->id])
+            ->assertStatus(403);
+
+        $machine = ServerMachine::create([
+            'name' => 'case-machine',
+            'token' => 'AbCdEf123',
+            'is_active' => true,
+        ]);
+        $this->withHeaders(['Authorization' => 'Bearer AbCdEf123'])
+            ->postJson('/api/v2/server/machine/nodes', ['machine_id' => $machine->id])
+            ->assertOk();
+        $this->withHeaders(['Authorization' => 'Bearer abcdef123'])
+            ->postJson('/api/v2/server/machine/nodes', ['machine_id' => $machine->id])
+            ->assertForbidden();
+    }
+
     private function makeServer(): Server
     {
         return Server::create([
