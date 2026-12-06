@@ -59,6 +59,9 @@ class MachineController extends Controller
                 $update['is_active'] = $params['is_active'];
             }
             $machine->update($update);
+            if ($machine->wasChanged('is_active') && !$machine->is_active) {
+                NodeSyncService::disconnectMachine($machine->id, 'machine disabled');
+            }
             return $this->success(true);
         }
 
@@ -88,6 +91,7 @@ class MachineController extends Controller
         $machine = ServerMachine::find($params['id']);
         $token = ServerMachine::generateToken();
         $machine->update(['token' => $token]);
+        NodeSyncService::disconnectMachine($machine->id, 'machine token reset');
 
         return $this->success(['token' => $token]);
     }
@@ -140,6 +144,7 @@ class MachineController extends Controller
 
         // Notify with empty node list so WS process cleans up registry
         NodeSyncService::notifyMachineNodesChanged($machineId);
+        NodeSyncService::disconnectMachine($machineId, 'machine deleted');
 
         return $this->success(true);
     }

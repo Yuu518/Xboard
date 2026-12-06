@@ -30,6 +30,22 @@ class NodeEventHandlers
         return NodeRegistry::sendMachine($machineId, 'sync.nodes', ['nodes' => $nodes]);
     }
 
+    public static function disconnectMachine(int $machineId, string $reason = 'machine credentials revoked'): bool
+    {
+        $conn = NodeRegistry::getMachine($machineId);
+        if (!$conn) {
+            return false;
+        }
+
+        NodeRegistry::refreshMachineNodes($machineId, []);
+        NodeRegistry::removeMachine($machineId, $conn);
+        $conn->close(json_encode([
+            'event' => 'error',
+            'data' => ['message' => $reason],
+        ]));
+        return true;
+    }
+
     /**
      * Handle pong heartbeat
      */

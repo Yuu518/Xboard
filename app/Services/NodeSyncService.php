@@ -134,6 +134,11 @@ class NodeSyncService
         self::pushMachine($machineId, 'sync.nodes', ['nodes' => ServerService::getMachineNodeList($machine)]);
     }
 
+    public static function disconnectMachine(int $machineId, string $reason = 'machine credentials revoked'): void
+    {
+        self::pushMachine($machineId, 'machine.disconnect', ['message' => $reason]);
+    }
+
     /**
      * Publish a push command to Redis — picked up by the Workerman WS server
      */

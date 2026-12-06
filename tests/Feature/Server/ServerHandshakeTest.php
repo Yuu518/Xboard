@@ -319,6 +319,27 @@ class ServerHandshakeTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_disconnect_machine_closes_socket_and_clears_registry(): void
+    {
+        $closedWith = null;
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->method('close')->willReturnCallback(function ($data = null) use (&$closedWith) {
+            $closedWith = json_decode((string) $data);
+        });
+        $machine = ServerMachine::create(['name' => 'drop-machine', 'token' => 'machine-token', 'is_active' => true]);
+        $node = $this->makeServer();
+        $connection->machineId = $machine->id;
+        $connection->machineNodeIds = [$node->id];
+        NodeRegistry::addMachine($machine->id, $connection);
+        NodeRegistry::add($node->id, $connection);
+
+        $this->assertTrue(NodeEventHandlers::disconnectMachine($machine->id, 'machine disabled'));
+        $this->assertNull(NodeRegistry::getMachine($machine->id));
+        $this->assertNull(NodeRegistry::get($node->id));
+        $this->assertSame('error', $closedWith->event);
+        $this->assertSame('machine disabled', $closedWith->data->message);
+    }
+
     private function makeServer(): Server
     {
         return Server::create([

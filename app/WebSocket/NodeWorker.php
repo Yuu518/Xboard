@@ -284,16 +284,17 @@ class NodeWorker
         $event = $msg['event'] ?? '';
 
         // 机器连接：从消息中读取 node_id 来分派到具体节点
-        if (!empty($conn->machineNodeIds)) {
+        if (!empty($conn->machineId)) {
+            $machineNodeIds = $conn->machineNodeIds ?? [];
             if ($event === 'pong') {
-                foreach ($conn->machineNodeIds as $nid) {
+                foreach ($machineNodeIds as $nid) {
                     Cache::put("node_ws_alive:{$nid}", true, 86400);
                 }
                 return;
             }
 
             $nodeId = (int) ($msg['data']['node_id'] ?? 0);
-            if ($nodeId <= 0 || !in_array($nodeId, $conn->machineNodeIds, true)) {
+            if ($nodeId <= 0 || !in_array($nodeId, $machineNodeIds, true)) {
                 return;
             }
             if (isset($this->handlers[$event])) {
@@ -316,9 +317,10 @@ class NodeWorker
         $service = app(DeviceStateService::class);
 
         // 机器模式：清理所有关联节点
-        if (!empty($conn->machineNodeIds)) {
-            $machineId = $conn->machineId ?? 'unknown';
-            foreach ($conn->machineNodeIds as $nodeId) {
+        if (!empty($conn->machineId)) {
+            $machineId = (int) $conn->machineId;
+            $machineNodeIds = $conn->machineNodeIds ?? [];
+            foreach ($machineNodeIds as $nodeId) {
                 NodeRegistry::remove($nodeId, $conn);
                 Cache::forget("node_ws_alive:{$nodeId}");
 
@@ -328,12 +330,10 @@ class NodeWorker
                 }
             }
 
-            if (!empty($conn->machineId)) {
-                NodeRegistry::removeMachine((int) $conn->machineId, $conn);
-            }
+            NodeRegistry::removeMachine($machineId, $conn);
 
             Log::debug("[WS] Machine#{$machineId} disconnected", [
-                'nodes' => $conn->machineNodeIds,
+                'nodes' => $machineNodeIds,
                 'total' => NodeRegistry::count(),
                 'machines' => NodeRegistry::machineCount(),
             ]);
@@ -392,9 +392,11 @@ class NodeWorker
             $machineId = $payload['machine_id'] ?? null;
             if ($machineId && $event) {
                 // Update server-side registry when node membership changes
-                $sent = $event === 'sync.nodes'
-                    ? NodeEventHandlers::pushMachineNodes((int) $machineId)
-                    : NodeRegistry::sendMachine((int) $machineId, $event, $data);
+                $sent = match ($event) {
+                    'sync.nodes' => NodeEventHandlers::pushMachineNodes((int) $machineId),
+                    'machine.disconnect' => NodeEventHandlers::disconnectMachine((int) $machineId, (string) ($data['message'] ?? 'machine credentials revoked')),
+                    default => NodeRegistry::sendMachine((int) $machineId, $event, $data),
+                };
                 if ($sent) {
                     Log::debug("[WS] Pushed {$event} to machine#{$machineId}");
                 }
