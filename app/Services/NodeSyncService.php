@@ -19,6 +19,11 @@ class NodeSyncService
         return (bool) Cache::get("node_ws_alive:{$nodeId}");
     }
 
+    public static function isNotifyOnly(int $nodeId): bool
+    {
+        return Cache::get("node_ws_mode:{$nodeId}") === 'notify';
+    }
+
     /**
      * Push node config update
      */
@@ -26,6 +31,11 @@ class NodeSyncService
     {
         if (!self::isNodeOnline($nodeId))
             return;
+
+        if (self::isNotifyOnly($nodeId)) {
+            self::push($nodeId, 'sync.config', []);
+            return;
+        }
 
         $node = Server::find($nodeId);
         if (!$node)
@@ -39,12 +49,19 @@ class NodeSyncService
      */
     public static function notifyUsersUpdatedByGroup(int $groupId): void
     {
+        ServerService::bumpGroupUsersVersion($groupId);
+
         $servers = Server::whereJsonContains('group_ids', (string) $groupId)
             ->get();
 
         foreach ($servers as $server) {
             if (!self::isNodeOnline($server->id))
                 continue;
+
+            if (self::isNotifyOnly($server->id)) {
+                self::push($server->id, 'sync.users', []);
+                continue;
+            }
 
             $users = ServerService::getAvailableUsers($server)->toArray();
             self::push($server->id, 'sync.users', ['users' => $users]);
@@ -111,6 +128,12 @@ class NodeSyncService
     {
         if (!self::isNodeOnline($nodeId))
             return;
+
+        if (self::isNotifyOnly($nodeId)) {
+            self::push($nodeId, 'sync.config', []);
+            self::push($nodeId, 'sync.users', []);
+            return;
+        }
 
         $node = Server::find($nodeId);
         if (!$node)

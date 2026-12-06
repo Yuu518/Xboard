@@ -24,6 +24,62 @@ class ServerService
         ];
     }
 
+    public static function touchMachine(ServerMachine $machine): void
+    {
+        $now = now()->timestamp;
+        Cache::put("machine_last_seen:{$machine->id}", $now, 3600);
+        if (Cache::add("machine_seen_db:{$machine->id}", 1, 60)) {
+            $machine->forceFill(['last_seen_at' => $now])->saveQuietly();
+        }
+    }
+
+    public static function getMachineLastSeenAt(ServerMachine $machine): ?int
+    {
+        $cached = Cache::get("machine_last_seen:{$machine->id}");
+        $latest = max((int) ($machine->last_seen_at ?? 0), (int) ($cached ?? 0));
+        return $latest > 0 ? $latest : null;
+    }
+
+    public static function bumpGroupUsersVersion(?int $groupId): void
+    {
+        if (!$groupId) {
+            return;
+        }
+        $key = "server_users_group_ver:{$groupId}";
+        if (!Cache::has($key)) {
+            Cache::put($key, 1, 86400);
+        }
+        Cache::increment($key);
+    }
+
+    public static function getAvailableUsersPayload(Server $node): array
+    {
+        $groupIds = array_values(array_unique(array_filter(array_map('intval', $node->group_ids ?? []), fn($id) => $id > 0)));
+        sort($groupIds);
+
+        if (empty($groupIds)) {
+            $body = '{"users":[]}';
+            return ['body' => $body, 'etag' => sha1($body)];
+        }
+
+        $hasHook = !empty(HookManager::getFilters()['server.users.get']);
+        if ($hasHook) {
+            $body = json_encode(['users' => self::getAvailableUsers($node)]);
+            return ['body' => $body, 'etag' => sha1($body)];
+        }
+
+        $versions = [];
+        foreach ($groupIds as $gid) {
+            $versions[] = $gid . ':' . (int) Cache::get("server_users_group_ver:{$gid}", 0);
+        }
+        $cacheKey = 'server_users_payload:' . sha1(implode(',', $versions));
+
+        return Cache::remember($cacheKey, 15, function () use ($node) {
+            $body = json_encode(['users' => self::getAvailableUsers($node)]);
+            return ['body' => $body, 'etag' => sha1($body)];
+        });
+    }
+
     /**
      * 获取所有服务器列表
      * @return Collection
@@ -265,8 +321,12 @@ class ServerService
      */
     public static function updateMetrics(Server $node, array $metrics): void
     {
-        $nodeType = strtoupper($node->type);
-        $nodeId = $node->id;
+        self::updateMetricsById((int) $node->id, (string) $node->type, $metrics);
+    }
+
+    public static function updateMetricsById(int $nodeId, string $nodeType, array $metrics): void
+    {
+        $nodeType = strtoupper($nodeType);
         $cacheTime = max(300, (int) admin_setting('server_push_interval', 60) * 3);
 
         $metricsData = [

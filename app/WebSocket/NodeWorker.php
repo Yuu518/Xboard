@@ -200,7 +200,13 @@ class NodeWorker
 
         $conn->nodeId = $nodeId;
         NodeRegistry::add($nodeId, $conn);
+        NodeRegistry::setNodeType($nodeId, (string) $node->type);
         Cache::put("node_ws_alive:{$nodeId}", true, 86400);
+        if ($conn->syncNotifications ?? false) {
+            Cache::put("node_ws_mode:{$nodeId}", 'notify', 86400);
+        } else {
+            Cache::forget("node_ws_mode:{$nodeId}");
+        }
 
         app(DeviceStateService::class)->clearAllNodeDevices($nodeId);
 
@@ -237,7 +243,7 @@ class NodeWorker
 
         $nodes = ServerService::getMachineNodes($machine);
 
-        $machine->forceFill(['last_seen_at' => now()->timestamp])->saveQuietly();
+        ServerService::touchMachine($machine);
         NodeRegistry::addMachine($machineId, $conn);
 
         // 把同一个连接注册到该机器下所有节点
@@ -245,7 +251,13 @@ class NodeWorker
         $deviceService = app(DeviceStateService::class);
         foreach ($nodes as $node) {
             NodeRegistry::add($node->id, $conn);
+            NodeRegistry::setNodeType($node->id, (string) $node->type);
             Cache::put("node_ws_alive:{$node->id}", true, 86400);
+            if ($conn->syncNotifications ?? false) {
+                Cache::put("node_ws_mode:{$node->id}", 'notify', 86400);
+            } else {
+                Cache::forget("node_ws_mode:{$node->id}");
+            }
             $deviceService->clearAllNodeDevices($node->id);
             $nodeIds[] = $node->id;
         }
@@ -289,6 +301,9 @@ class NodeWorker
             if ($event === 'pong') {
                 foreach ($machineNodeIds as $nid) {
                     Cache::put("node_ws_alive:{$nid}", true, 86400);
+                    if ($conn->syncNotifications ?? false) {
+                        Cache::put("node_ws_mode:{$nid}", 'notify', 86400);
+                    }
                 }
                 return;
             }
@@ -323,6 +338,7 @@ class NodeWorker
             foreach ($machineNodeIds as $nodeId) {
                 NodeRegistry::remove($nodeId, $conn);
                 Cache::forget("node_ws_alive:{$nodeId}");
+                Cache::forget("node_ws_mode:{$nodeId}");
 
                 $affectedUserIds = $service->clearAllNodeDevices($nodeId);
                 foreach ($affectedUserIds as $userId) {
@@ -345,6 +361,7 @@ class NodeWorker
             $nodeId = $conn->nodeId;
             NodeRegistry::remove($nodeId, $conn);
             Cache::forget("node_ws_alive:{$nodeId}");
+            Cache::forget("node_ws_mode:{$nodeId}");
 
             $affectedUserIds = $service->clearAllNodeDevices($nodeId);
             foreach ($affectedUserIds as $userId) {

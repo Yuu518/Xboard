@@ -27,6 +27,11 @@ class NodeEventHandlers
             return false;
         }
         NodeRegistry::refreshMachineNodes($machineId, array_column($nodes, 'id'));
+        foreach ($nodes as $item) {
+            if (!empty($item['id']) && !empty($item['type'])) {
+                NodeRegistry::setNodeType((int) $item['id'], (string) $item['type']);
+            }
+        }
         return NodeRegistry::sendMachine($machineId, 'sync.nodes', ['nodes' => $nodes]);
     }
 
@@ -52,6 +57,9 @@ class NodeEventHandlers
     public static function handlePong(TcpConnection $conn, int $nodeId, array $data = []): void
     {
         Cache::put("node_ws_alive:{$nodeId}", true, 86400);
+        if ($conn->syncNotifications ?? false) {
+            Cache::put("node_ws_mode:{$nodeId}", 'notify', 86400);
+        }
     }
 
     /**
@@ -59,12 +67,17 @@ class NodeEventHandlers
      */
     public static function handleNodeStatus(TcpConnection $conn, int $nodeId, array $data): void
     {
-        $node = Server::find($nodeId);
-        if (!$node) return;
+        $cachedType = NodeRegistry::getNodeType($nodeId);
+        if ($cachedType === null) {
+            $node = Server::find($nodeId);
+            if (!$node) return;
+            $cachedType = (string) $node->type;
+            NodeRegistry::setNodeType($nodeId, $cachedType);
+        }
 
-        $nodeType = strtoupper($node->type);
+        $nodeType = strtoupper($cachedType);
         Cache::put(\App\Utils\CacheKey::get('SERVER_' . $nodeType . '_LAST_CHECK_AT', $nodeId), time(), 3600);
-        ServerService::updateMetrics($node, $data);
+        ServerService::updateMetricsById($nodeId, $cachedType, $data);
 
         Log::debug("[WS] Node#{$nodeId} status updated");
     }

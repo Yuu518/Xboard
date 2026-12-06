@@ -126,7 +126,7 @@ class MachineController extends Controller
             abort(403, 'Machine not found or disabled', ['X-Xboard-Machine-State' => 'unavailable']);
         }
 
-        $machine->forceFill(['last_seen_at' => now()->timestamp])->saveQuietly();
+        ServerService::touchMachine($machine);
 
         return $machine;
     }

@@ -32,14 +32,15 @@ class UniProxyController extends Controller
 
         ServerService::touchNode($node);
 
-        $response['users'] = ServerService::getAvailableUsers($node);
-
-        $eTag = sha1(json_encode($response));
+        $payload = ServerService::getAvailableUsersPayload($node);
+        $eTag = $payload['etag'];
         if (str_contains($request->header('If-None-Match', ''), $eTag)) {
             return response(null, 304);
         }
 
-        return response($response)->header('ETag', "\"{$eTag}\"");
+        return response($payload['body'], 200)
+            ->header('Content-Type', 'application/json')
+            ->header('ETag', "\"{$eTag}\"");
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\NodeSyncService;
+use App\Services\ServerService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Redis;
 
@@ -42,6 +43,7 @@ class CheckTrafficExceeded extends Command
                 continue;
             }
 
+            ServerService::bumpGroupUsersVersion((int) $groupId);
             $userIdsInGroup = $users->pluck('id')->toArray();
             $servers = Server::whereJsonContains('group_ids', (string) $groupId)->get();
 

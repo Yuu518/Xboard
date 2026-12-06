@@ -16,6 +16,9 @@ class NodeRegistry
     /** @var array<int, TcpConnection> machineId → connection */
     private static array $machineConnections = [];
 
+    /** @var array<int, string> */
+    private static array $nodeTypes = [];
+
     public static function add(int $nodeId, TcpConnection $conn): void
     {
         if (isset(self::$connections[$nodeId]) && self::$connections[$nodeId] !== $conn) {
@@ -41,7 +44,17 @@ class NodeRegistry
         if ($conn !== null && isset(self::$connections[$nodeId]) && self::$connections[$nodeId] !== $conn) {
             return; // already replaced by a newer connection
         }
-        unset(self::$connections[$nodeId]);
+        unset(self::$connections[$nodeId], self::$nodeTypes[$nodeId]);
+    }
+
+    public static function setNodeType(int $nodeId, string $type): void
+    {
+        self::$nodeTypes[$nodeId] = $type;
+    }
+
+    public static function getNodeType(int $nodeId): ?string
+    {
+        return self::$nodeTypes[$nodeId] ?? null;
     }
 
     public static function removeMachine(int $machineId, ?TcpConnection $conn = null): void

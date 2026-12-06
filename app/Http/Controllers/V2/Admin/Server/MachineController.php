@@ -8,6 +8,7 @@ use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Models\ServerMachineLoadHistory;
 use App\Services\NodeSyncService;
+use App\Services\ServerService;
 use Illuminate\Http\Request;
 
 class MachineController extends Controller
@@ -26,7 +27,7 @@ class MachineController extends Controller
                     'name' => $machine->name,
                     'notes' => $machine->notes,
                     'is_active' => $machine->is_active,
-                    'last_seen_at' => $machine->last_seen_at,
+                    'last_seen_at' => ServerService::getMachineLastSeenAt($machine),
                     'load_status' => $machine->load_status,
                     'servers_count' => $machine->servers_count,
                     'created_at' => $machine->created_at,

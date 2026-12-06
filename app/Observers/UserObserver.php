@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Jobs\NodeUserSyncJob;
 use App\Models\User;
+use App\Services\ServerService;
 use App\Services\TrafficResetService;
 
 class UserObserver
@@ -28,6 +29,10 @@ class UserObserver
     }
 
     if ($needsSync) {
+      ServerService::bumpGroupUsersVersion($user->group_id);
+      if ($oldGroupId && $oldGroupId !== $user->group_id) {
+        ServerService::bumpGroupUsersVersion($oldGroupId);
+      }
       NodeUserSyncJob::dispatch($user->id, 'updated', $oldGroupId);
     }
   }
@@ -35,12 +40,14 @@ class UserObserver
   public function created(User $user): void
   {
     $this->recalculateNextResetAt($user);
+    ServerService::bumpGroupUsersVersion($user->group_id);
     NodeUserSyncJob::dispatch($user->id, 'created');
   }
 
   public function deleted(User $user): void
   {
     if ($user->group_id) {
+      ServerService::bumpGroupUsersVersion($user->group_id);
       NodeUserSyncJob::dispatch($user->id, 'deleted', $user->group_id);
     }
   }
