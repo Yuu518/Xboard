@@ -232,8 +232,11 @@ class ServerHandshakeTest extends TestCase
         $credentials = ['machine_id' => $machine->id, 'token' => 'machine-token'];
         $this->postJson('/api/v2/server/machine/nodes', $credentials)->assertOk()
             ->assertJsonPath('base_config.push_interval', 23);
-        $this->postJson('/api/v2/server/machine/nodes', $credentials + ['config_format' => 2])->assertOk()
+        $machineNodes = $this->postJson('/api/v2/server/machine/nodes', $credentials + ['config_format' => 2])->assertOk()
             ->assertJsonPath('sync.pull_interval', 17)->assertJsonMissingPath('base_config');
+        $this->postJson('/api/v2/server/machine/nodes', $credentials + ['config_format' => 2], [
+            'If-None-Match' => $machineNodes->headers->get('ETag'),
+        ])->assertStatus(304);
         $machine->delete();
         $this->postJson('/api/v2/server/machine/nodes', $credentials)->assertForbidden()
             ->assertHeader('X-Xboard-Machine-State', 'unavailable');

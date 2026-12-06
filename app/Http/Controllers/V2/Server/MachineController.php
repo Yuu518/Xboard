@@ -8,6 +8,7 @@ use App\Models\ServerMachineLoadHistory;
 use App\Services\ServerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * machine controller
@@ -17,14 +18,24 @@ class MachineController extends Controller
     /**
      * get nodes list for machine
      */
-    public function nodes(Request $request): JsonResponse
+    public function nodes(Request $request): Response
     {
         $machine = $this->authenticateMachine($request);
 
-        return response()->json([
+        $payload = [
             'nodes' => ServerService::getMachineNodeList($machine),
             ($request->integer('config_format') === 2 ? 'sync' : 'base_config') => ServerService::syncPolicy(),
-        ]);
+        ];
+
+        $body = json_encode($payload);
+        $eTag = sha1($body);
+        if (str_contains($request->header('If-None-Match', ''), $eTag)) {
+            return response(null, 304);
+        }
+
+        return response($body, 200)
+            ->header('Content-Type', 'application/json')
+            ->header('ETag', "\"{$eTag}\"");
     }
 
     /**
