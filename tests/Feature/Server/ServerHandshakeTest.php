@@ -428,6 +428,46 @@ class ServerHandshakeTest extends TestCase
         }
     }
 
+    public function test_machine_batch_report_returns_per_node_receipts(): void
+    {
+        Bus::fake([ApplyTrafficReport::class]);
+        $machine = ServerMachine::create(['name' => 'batch-machine', 'token' => 'machine-token', 'is_active' => true]);
+        $nodeA = $this->makeServer();
+        $nodeB = $this->makeServer();
+        $nodeA->forceFill(['machine_id' => $machine->id])->saveQuietly();
+        $nodeB->forceFill(['machine_id' => $machine->id])->saveQuietly();
+
+        $streamA = (string) Str::uuid();
+        $response = $this->withHeaders(['Authorization' => 'Bearer machine-token'])
+            ->postJson('/api/v2/server/machine/report', [
+                'machine_id' => $machine->id,
+                'status' => [
+                    'cpu' => 12.5,
+                    'mem' => ['total' => 1000, 'used' => 400],
+                    'disk' => ['total' => 2000, 'used' => 500],
+                ],
+                'nodes' => [
+                    $nodeA->id => [
+                        'report_stream' => $streamA,
+                        'report_seq' => 1,
+                        'traffic' => [1001 => [50, 100]],
+                        'online' => [1001 => 2],
+                    ],
+                    $nodeB->id => [
+                        'metrics' => ['uptime' => 10],
+                    ],
+                ],
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('results.machine.ok', true)
+            ->assertJsonPath("results.nodes.{$nodeA->id}.traffic.ok", true)
+            ->assertJsonPath("results.nodes.{$nodeA->id}.traffic.report_stream", $streamA)
+            ->assertJsonPath("results.nodes.{$nodeA->id}.traffic.report_seq", 1)
+            ->assertJsonPath("results.nodes.{$nodeA->id}.status.ok", true)
+            ->assertJsonPath("results.nodes.{$nodeB->id}.status.ok", true);
+    }
+
     private function makeServer(): Server
     {
         return Server::create([
