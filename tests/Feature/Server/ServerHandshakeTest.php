@@ -340,6 +340,48 @@ class ServerHandshakeTest extends TestCase
         $this->assertSame('machine disabled', $closedWith->data->message);
     }
 
+    public function test_config_includes_ss2022_chacha_key_and_tuic_fields(): void
+    {
+        $ss = Server::create([
+            'name' => 'ss-chacha',
+            'type' => Server::TYPE_SHADOWSOCKS,
+            'host' => '127.0.0.1',
+            'port' => 443,
+            'server_port' => 443,
+            'rate' => '1',
+            'group_ids' => ['1'],
+            'enabled' => true,
+            'protocol_settings' => [
+                'cipher' => '2022-blake3-chacha20-poly1305',
+                'plugin' => null,
+                'plugin_opts' => null,
+            ],
+        ]);
+        $ssConfig = \App\Services\ServerService::buildNodeConfig($ss);
+        $this->assertNotEmpty($ssConfig['server_key']);
+
+        $tuic = Server::create([
+            'name' => 'tuic-node',
+            'type' => Server::TYPE_TUIC,
+            'host' => '127.0.0.1',
+            'port' => 443,
+            'server_port' => 443,
+            'rate' => '1',
+            'group_ids' => ['1'],
+            'enabled' => true,
+            'protocol_settings' => [
+                'version' => 5,
+                'congestion_control' => 'bbr',
+                'alpn' => ['h3'],
+                'udp_relay_mode' => 'native',
+                'tls' => ['server_name' => 'example.com'],
+            ],
+        ]);
+        $tuicConfig = \App\Services\ServerService::buildNodeConfig($tuic);
+        $this->assertSame(['h3'], $tuicConfig['alpn']);
+        $this->assertSame('native', $tuicConfig['udp_relay_mode']);
+    }
+
     private function makeServer(): Server
     {
         return Server::create([

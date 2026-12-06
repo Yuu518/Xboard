@@ -129,6 +129,7 @@ class ServerService
                 'speed_limit',
                 'device_limit'
             ])
+            ->orderBy('id')
             ->get();
         return HookManager::filter('server.users.get', $users, $node);
     }
@@ -310,7 +311,7 @@ class ServerService
                 'plugin_opts' => $protocolSettings['plugin_opts'],
                 'server_key' => match ($protocolSettings['cipher']) {
                         '2022-blake3-aes-128-gcm' => Helper::getServerKey($node->created_at, 16),
-                        '2022-blake3-aes-256-gcm' => Helper::getServerKey($node->created_at, 32),
+                        '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305' => Helper::getServerKey($node->created_at, 32),
                         default => null,
                     },
             ],
@@ -371,6 +372,8 @@ class ServerService
                 'server_port' => (int) $serverPort,
                 'server_name' => $protocolSettings['tls']['server_name'],
                 'congestion_control' => $protocolSettings['congestion_control'],
+                'alpn' => data_get($protocolSettings, 'alpn'),
+                'udp_relay_mode' => data_get($protocolSettings, 'udp_relay_mode'),
                 'tls_settings' => $protocolSettings['tls'],
                 'auth_timeout' => '3s',
                 'zero_rtt_handshake' => false,

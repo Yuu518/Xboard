@@ -167,8 +167,10 @@ class User extends Authenticatable
      * 检查用户是否可用节点流量且充足
      */
     public function isAvailable(): bool
-    {     
-        return $this->isActive() && $this->getRemainingTraffic() > 0;   
+    {
+        return !$this->banned
+            && ($this->expired_at === null || $this->expired_at >= time())
+            && $this->getRemainingTraffic() > 0;
     }
 
     /**
