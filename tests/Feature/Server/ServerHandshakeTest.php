@@ -398,6 +398,12 @@ class ServerHandshakeTest extends TestCase
             ->assertOk()
             ->assertJsonPath('websocket.enabled', false)
             ->assertJsonPath('websocket.reason', 'unavailable');
+
+        \Illuminate\Support\Facades\Cache::put(\App\WebSocket\NodeWorker::HEARTBEAT_CACHE_KEY, time(), 30);
+        $this->postJson('/api/v2/server/handshake', ['token' => 'server-token'])
+            ->assertOk()
+            ->assertJsonPath('websocket.enabled', true)
+            ->assertJsonPath('websocket.sync_modes', ['notify', 'delta']);
     }
 
     public function test_websocket_delta_mode_preserves_user_delta_payload(): void

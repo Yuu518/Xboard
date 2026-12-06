@@ -37,6 +37,7 @@ class ServerController extends Controller
             $websocket = [
                 'enabled' => true,
                 'ws_url' => $wsUrl,
+                'sync_modes' => ['notify', 'delta'],
             ];
         }
 
