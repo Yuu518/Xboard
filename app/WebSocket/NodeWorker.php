@@ -157,7 +157,9 @@ class NodeWorker
         if (($params['token'] ?? '') === '' && $authorization !== '') {
             $params['token'] = $authorization;
         }
-        $conn->syncNotifications = ($params['sync_mode'] ?? '') === 'notify';
+        $syncMode = (string) ($params['sync_mode'] ?? '');
+        $conn->syncNotifications = $syncMode === 'notify' || $syncMode === 'delta';
+        $conn->syncDelta = $syncMode === 'delta';
         $conn->nodeListNotifications = ($params['nodes_mode'] ?? '') === 'notify';
 
         if (isset($conn->authTimer)) {
@@ -203,7 +205,7 @@ class NodeWorker
         NodeRegistry::setNodeType($nodeId, (string) $node->type);
         Cache::put("node_ws_alive:{$nodeId}", true, 86400);
         if ($conn->syncNotifications ?? false) {
-            Cache::put("node_ws_mode:{$nodeId}", 'notify', 86400);
+            Cache::put("node_ws_mode:{$nodeId}", ($conn->syncDelta ?? false) ? 'delta' : 'notify', 86400);
         } else {
             Cache::forget("node_ws_mode:{$nodeId}");
         }
@@ -254,7 +256,7 @@ class NodeWorker
             NodeRegistry::setNodeType($node->id, (string) $node->type);
             Cache::put("node_ws_alive:{$node->id}", true, 86400);
             if ($conn->syncNotifications ?? false) {
-                Cache::put("node_ws_mode:{$node->id}", 'notify', 86400);
+                Cache::put("node_ws_mode:{$node->id}", ($conn->syncDelta ?? false) ? 'delta' : 'notify', 86400);
             } else {
                 Cache::forget("node_ws_mode:{$node->id}");
             }
@@ -302,7 +304,7 @@ class NodeWorker
                 foreach ($machineNodeIds as $nid) {
                     Cache::put("node_ws_alive:{$nid}", true, 86400);
                     if ($conn->syncNotifications ?? false) {
-                        Cache::put("node_ws_mode:{$nid}", 'notify', 86400);
+                        Cache::put("node_ws_mode:{$nid}", ($conn->syncDelta ?? false) ? 'delta' : 'notify', 86400);
                     }
                 }
                 return;

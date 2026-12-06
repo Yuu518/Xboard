@@ -400,6 +400,34 @@ class ServerHandshakeTest extends TestCase
             ->assertJsonPath('websocket.reason', 'unavailable');
     }
 
+    public function test_websocket_delta_mode_preserves_user_delta_payload(): void
+    {
+        $node = $this->makeServer();
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->syncNotifications = true;
+        $connection->syncDelta = true;
+        $connection->machineNodeIds = [$node->id];
+        $events = [];
+        $connection->method('send')->willReturnCallback(function ($message) use (&$events) {
+            $events[] = json_decode($message);
+            return true;
+        });
+        NodeRegistry::add($node->id, $connection);
+        try {
+            NodeRegistry::send($node->id, 'sync.users', ['users' => [['id' => 1]]]);
+            NodeRegistry::send($node->id, 'sync.user.delta', [
+                'action' => 'add',
+                'users' => [['id' => 7, 'uuid' => 'u-7', 'speed_limit' => 0, 'device_limit' => 0]],
+            ]);
+            $this->assertEquals((object) ['node_id' => $node->id], $events[0]->data);
+            $this->assertSame('add', $events[1]->data->action);
+            $this->assertSame(7, $events[1]->data->users[0]->id);
+            $this->assertSame($node->id, $events[1]->data->node_id);
+        } finally {
+            NodeRegistry::remove($node->id, $connection);
+        }
+    }
+
     private function makeServer(): Server
     {
         return Server::create([

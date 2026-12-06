@@ -21,7 +21,7 @@ class NodeSyncService
 
     public static function isNotifyOnly(int $nodeId): bool
     {
-        return Cache::get("node_ws_mode:{$nodeId}") === 'notify';
+        return in_array(Cache::get("node_ws_mode:{$nodeId}"), ['notify', 'delta'], true);
     }
 
     /**

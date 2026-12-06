@@ -85,7 +85,10 @@ class NodeRegistry
             return false;
         }
 
-        $notify = ($conn->syncNotifications ?? false) && in_array($event, ['sync.config', 'sync.users', 'sync.user.delta'], true);
+        $strippedEvents = ($conn->syncDelta ?? false)
+            ? ['sync.config', 'sync.users']
+            : ['sync.config', 'sync.users', 'sync.user.delta'];
+        $notify = ($conn->syncNotifications ?? false) && in_array($event, $strippedEvents, true);
         if ($notify) {
             $data = [];
         }

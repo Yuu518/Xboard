@@ -58,7 +58,7 @@ class NodeEventHandlers
     {
         Cache::put("node_ws_alive:{$nodeId}", true, 86400);
         if ($conn->syncNotifications ?? false) {
-            Cache::put("node_ws_mode:{$nodeId}", 'notify', 86400);
+            Cache::put("node_ws_mode:{$nodeId}", ($conn->syncDelta ?? false) ? 'delta' : 'notify', 86400);
         }
     }
 
