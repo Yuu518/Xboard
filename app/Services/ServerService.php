@@ -199,14 +199,20 @@ class ServerService
      */
     public static function processOnline(Server $node, array $online): void
     {
+        if (empty($online)) {
+            return;
+        }
+
         $cacheTime = max(300, (int) admin_setting('server_push_interval', 60) * 3);
         $nodeType = $node->type;
         $nodeId = $node->id;
+        $values = [];
 
         foreach ($online as $uid => $conn) {
-            $cacheKey = CacheKey::get("USER_ONLINE_CONN_{$nodeType}_{$nodeId}", $uid);
-            Cache::put($cacheKey, (int) $conn, $cacheTime);
+            $values[CacheKey::get("USER_ONLINE_CONN_{$nodeType}_{$nodeId}", $uid)] = (int) $conn;
         }
+
+        Cache::putMany($values, $cacheTime);
     }
 
     /**

@@ -32,14 +32,16 @@ class DeviceStateServiceTest extends TestCase
             $this->markTestSkipped('需要可用的 Redis：设备状态存放在 Redis 中');
         }
 
-        Redis::del('user_devices:' . self::USER_ID);
+        Redis::del('user_devices:' . self::USER_ID, 'node_device_users:' . self::NODE_A, 'node_device_users:' . self::NODE_B);
+        Redis::srem('device:dirty_users', (string) self::USER_ID);
         $this->service = app(DeviceStateService::class);
     }
 
     protected function tearDown(): void
     {
         try {
-            Redis::del('user_devices:' . self::USER_ID);
+            Redis::del('user_devices:' . self::USER_ID, 'node_device_users:' . self::NODE_A, 'node_device_users:' . self::NODE_B);
+            Redis::srem('device:dirty_users', (string) self::USER_ID);
         } catch (\Throwable) {
             // Redis 不可用时 setUp 已跳过
         }
@@ -103,5 +105,19 @@ class DeviceStateServiceTest extends TestCase
         $ips = collect($this->service->getUserDevices(self::USER_ID))->pluck('ip')->all();
 
         $this->assertSame(['203.0.113.7'], $ips);
+    }
+
+    public function test_node_index_tracks_and_clears_node_devices(): void
+    {
+        $this->service->setDevices(self::USER_ID, self::NODE_A, ['203.0.113.7']);
+        $this->service->setDevices(self::USER_ID, self::NODE_B, ['198.51.100.9']);
+
+        $this->assertSame([self::USER_ID => ['203.0.113.7']], $this->service->getNodeDevices(self::NODE_A));
+
+        $affected = $this->service->clearAllNodeDevices(self::NODE_A);
+
+        $this->assertSame([self::USER_ID], $affected);
+        $this->assertSame([], $this->service->getNodeDevices(self::NODE_A));
+        $this->assertSame([self::USER_ID => ['198.51.100.9']], $this->service->getNodeDevices(self::NODE_B));
     }
 }

@@ -4,29 +4,21 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 
 class DeviceStateService
 {
     private const PREFIX = 'user_devices:';
-    private const TTL = 300;                     // device state ttl
+    private const NODE_INDEX_PREFIX = 'node_device_users:';
+    private const DIRTY_USERS_KEY = 'device:dirty_users';
+    private const TTL = 300;
+    private const NODE_INDEX_TTL = 600;
 
-    /**
-     * 移除 Redis key 的前缀
-     */
-    private function removeRedisPrefix(string $key): string
-    {
-        $prefix = config('database.redis.options.prefix', '');
-        return $prefix ? substr($key, strlen($prefix)) : $key;
-    }
-
-    /**
-     * 批量设置设备
-     * 用于 HTTP /alive 和 WebSocket report.devices
-     */
     public function setDevices(int $userId, int $nodeId, array $ips): void
     {
         $key = self::PREFIX . $userId;
+        $nodeIndexKey = self::NODE_INDEX_PREFIX . $nodeId;
         $timestamp = time();
 
         $this->removeNodeDevices($nodeId, $userId);
@@ -39,8 +31,12 @@ class DeviceStateService
             foreach ($ips as $ip) {
                 $fields["{$nodeId}:{$ip}"] = $timestamp;
             }
-            Redis::hMset($key, $fields);
-            Redis::expire($key, self::TTL);
+            Redis::pipeline(function ($pipe) use ($key, $nodeIndexKey, $fields, $userId) {
+                $pipe->hmset($key, $fields);
+                $pipe->expire($key, self::TTL);
+                $pipe->sadd($nodeIndexKey, (string) $userId);
+                $pipe->expire($nodeIndexKey, self::NODE_INDEX_TTL);
+            });
         }
 
         $this->notifyUpdate($userId);
@@ -52,17 +48,28 @@ class DeviceStateService
      */
     public function getNodeDevices(int $nodeId): array
     {
-        $keys = Redis::keys(self::PREFIX . '*');
+        $userIds = array_values(array_unique(array_map('intval', Redis::smembers(self::NODE_INDEX_PREFIX . $nodeId) ?: [])));
+        if (empty($userIds)) {
+            return [];
+        }
+
         $prefix = "{$nodeId}:";
+        $now = time();
         $result = [];
-        foreach ($keys as $key) {
-            $actualKey = $this->removeRedisPrefix($key);
-            $uid = (int) substr($actualKey, strlen(self::PREFIX));
-            $data = Redis::hgetall($actualKey);
-            foreach ($data as $field => $timestamp) {
-                if (str_starts_with($field, $prefix)) {
-                    $ip = substr($field, strlen($prefix));
-                    $result[$uid][] = $ip;
+
+        foreach (array_chunk($userIds, 500) as $chunk) {
+            $responses = Redis::pipeline(function ($pipe) use ($chunk) {
+                foreach ($chunk as $uid) {
+                    $pipe->hgetall(self::PREFIX . $uid);
+                }
+            });
+
+            foreach ($chunk as $index => $uid) {
+                $data = is_array($responses[$index] ?? null) ? $responses[$index] : [];
+                foreach ($data as $field => $timestamp) {
+                    if ($now - (int) $timestamp <= self::TTL && str_starts_with((string) $field, $prefix)) {
+                        $result[$uid][] = substr((string) $field, strlen($prefix));
+                    }
                 }
             }
         }
@@ -77,12 +84,20 @@ class DeviceStateService
     {
         $key = self::PREFIX . $userId;
         $prefix = "{$nodeId}:";
+        $fieldsToDelete = [];
 
         foreach (Redis::hkeys($key) as $field) {
-            if (str_starts_with($field, $prefix)) {
-                Redis::hdel($key, $field);
+            if (str_starts_with((string) $field, $prefix)) {
+                $fieldsToDelete[] = $field;
             }
         }
+
+        Redis::pipeline(function ($pipe) use ($key, $fieldsToDelete, $nodeId, $userId) {
+            if (!empty($fieldsToDelete)) {
+                $pipe->hdel($key, ...$fieldsToDelete);
+            }
+            $pipe->srem(self::NODE_INDEX_PREFIX . $nodeId, (string) $userId);
+        });
     }
 
     /**
@@ -90,20 +105,53 @@ class DeviceStateService
      */
     public function clearAllNodeDevices(int $nodeId): array
     {
-        $oldDevices = $this->getNodeDevices($nodeId);
-        $prefix = "{$nodeId}:";
-
-        foreach ($oldDevices as $userId => $ips) {
-            $key = self::PREFIX . $userId;
-            foreach (Redis::hkeys($key) as $field) {
-                if (str_starts_with($field, $prefix)) {
-                    Redis::hdel($key, $field);
-                }
-            }
-            $this->notifyUpdate($userId);
+        $nodeIndexKey = self::NODE_INDEX_PREFIX . $nodeId;
+        $userIds = array_values(array_unique(array_map('intval', Redis::smembers($nodeIndexKey) ?: [])));
+        if (empty($userIds)) {
+            Redis::del($nodeIndexKey);
+            return [];
         }
 
-        return array_keys($oldDevices);
+        $prefix = "{$nodeId}:";
+        $affectedUserIds = [];
+
+        foreach (array_chunk($userIds, 500) as $chunk) {
+            $responses = Redis::pipeline(function ($pipe) use ($chunk) {
+                foreach ($chunk as $uid) {
+                    $pipe->hkeys(self::PREFIX . $uid);
+                }
+            });
+
+            $deletions = [];
+            foreach ($chunk as $index => $uid) {
+                $fields = is_array($responses[$index] ?? null) ? $responses[$index] : [];
+                $matched = [];
+                foreach ($fields as $field) {
+                    if (str_starts_with((string) $field, $prefix)) {
+                        $matched[] = $field;
+                    }
+                }
+                if (!empty($matched)) {
+                    $deletions[$uid] = $matched;
+                    $affectedUserIds[] = $uid;
+                }
+            }
+
+            if (!empty($deletions)) {
+                Redis::pipeline(function ($pipe) use ($deletions) {
+                    foreach ($deletions as $uid => $fields) {
+                        $pipe->hdel(self::PREFIX . $uid, ...$fields);
+                    }
+                });
+            }
+        }
+
+        Redis::del($nodeIndexKey);
+        if (!empty($affectedUserIds)) {
+            Redis::sadd(self::DIRTY_USERS_KEY, ...$affectedUserIds);
+        }
+
+        return $affectedUserIds;
     }
 
     /**
@@ -112,16 +160,7 @@ class DeviceStateService
     public function getDeviceCount(int $userId): int
     {
         $data = Redis::hgetall(self::PREFIX . $userId);
-        $now = time();
-        $ips = [];
-
-        foreach ($data as $field => $timestamp) {
-            if ($now - (int) $timestamp <= self::TTL) {
-                $ips[] = substr($field, strpos($field, ':') + 1);
-            }
-        }
-
-        return count(array_unique($ips));
+        return self::countActiveIPs(is_array($data) ? $data : [], time());
     }
 
     /**
@@ -133,11 +172,23 @@ class DeviceStateService
             return [];
         }
 
+        $userIds = $users->pluck('id')->map(fn($id) => (int) $id)->values()->all();
+        $now = time();
         $result = [];
-        foreach ($users as $user) {
-            $count = $this->getDeviceCount($user->id);
-            if ($count > 0) {
-                $result[$user->id] = $count;
+
+        foreach (array_chunk($userIds, 500) as $chunk) {
+            $responses = Redis::pipeline(function ($pipe) use ($chunk) {
+                foreach ($chunk as $uid) {
+                    $pipe->hgetall(self::PREFIX . $uid);
+                }
+            });
+
+            foreach ($chunk as $index => $uid) {
+                $data = is_array($responses[$index] ?? null) ? $responses[$index] : [];
+                $count = self::countActiveIPs($data, $now);
+                if ($count > 0) {
+                    $result[$uid] = $count;
+                }
             }
         }
 
@@ -181,24 +232,59 @@ class DeviceStateService
      */
     public function getUsersDevices(array $userIds): array
     {
+        $userIds = array_values(array_unique(array_map('intval', $userIds)));
+        if (empty($userIds)) {
+            return [];
+        }
+
         $result = [];
         $now = time();
-        foreach ($userIds as $userId) {
-            $data = Redis::hgetall(self::PREFIX . $userId);
-            if (!empty($data)) {
+
+        foreach (array_chunk($userIds, 500) as $chunk) {
+            $responses = Redis::pipeline(function ($pipe) use ($chunk) {
+                foreach ($chunk as $uid) {
+                    $pipe->hgetall(self::PREFIX . $uid);
+                }
+            });
+
+            foreach ($chunk as $index => $uid) {
+                $data = is_array($responses[$index] ?? null) ? $responses[$index] : [];
+                if (empty($data)) {
+                    continue;
+                }
                 $ips = [];
                 foreach ($data as $field => $timestamp) {
                     if ($now - (int) $timestamp <= self::TTL) {
-                        $ips[] = substr($field, strpos($field, ':') + 1);
+                        $separator = strpos((string) $field, ':');
+                        if ($separator !== false) {
+                            $ips[] = substr((string) $field, $separator + 1);
+                        }
                     }
                 }
                 if (!empty($ips)) {
-                    $result[$userId] = array_values(array_unique($ips));
+                    $result[$uid] = array_values(array_unique($ips));
                 }
             }
         }
 
         return $result;
+    }
+
+    private static function countActiveIPs(array $data, int $now): int
+    {
+        if (empty($data)) {
+            return 0;
+        }
+        $ips = [];
+        foreach ($data as $field => $timestamp) {
+            if ($now - (int) $timestamp <= self::TTL) {
+                $separator = strpos((string) $field, ':');
+                if ($separator !== false) {
+                    $ips[] = substr((string) $field, $separator + 1);
+                }
+            }
+        }
+        return count(array_unique($ips));
     }
 
     /**
@@ -222,17 +308,59 @@ class DeviceStateService
      */
     public function notifyUpdate(int $userId): void
     {
-        $dbThrottleKey = "device:db_throttle:{$userId}";
+        Redis::sadd(self::DIRTY_USERS_KEY, (string) $userId);
+    }
 
-        // if (Redis::setnx($dbThrottleKey, 1)) {
-        //     Redis::expire($dbThrottleKey, self::DB_THROTTLE);
+    public function flushDirtyUsers(int $batchSize = 500): int
+    {
+        $rawIds = Redis::spop(self::DIRTY_USERS_KEY, $batchSize);
+        if (empty($rawIds)) {
+            return 0;
+        }
 
-            User::query()
-                ->whereKey($userId)
-                ->update([
-                    'online_count' => $this->getDeviceCount($userId),
-                    'last_online_at' => now(),
-                ]);
-        // }
+        $userIds = array_values(array_unique(array_filter(array_map('intval', is_array($rawIds) ? $rawIds : [$rawIds]), fn($id) => $id > 0)));
+        if (empty($userIds)) {
+            return 0;
+        }
+
+        $now = time();
+        $nowTimestamp = now()->toDateTimeString();
+        $responses = Redis::pipeline(function ($pipe) use ($userIds) {
+            foreach ($userIds as $uid) {
+                $pipe->hgetall(self::PREFIX . $uid);
+            }
+        });
+
+        $table = (new User())->getTable();
+        $countCases = [];
+        $countBindings = [];
+        $onlineIds = [];
+
+        foreach ($userIds as $index => $uid) {
+            $data = is_array($responses[$index] ?? null) ? $responses[$index] : [];
+            $count = self::countActiveIPs($data, $now);
+            $countCases[] = 'WHEN ? THEN ?';
+            $countBindings[] = $uid;
+            $countBindings[] = $count;
+            if ($count > 0) {
+                $onlineIds[] = $uid;
+            }
+        }
+
+        $idPlaceholders = implode(',', array_fill(0, count($userIds), '?'));
+        $sql = "UPDATE {$table} SET online_count = CASE id " . implode(' ', $countCases) . " ELSE online_count END";
+        $bindings = $countBindings;
+
+        if (!empty($onlineIds)) {
+            $onlinePlaceholders = implode(',', array_fill(0, count($onlineIds), '?'));
+            $sql .= ", last_online_at = CASE WHEN id IN ({$onlinePlaceholders}) THEN ? ELSE last_online_at END";
+            $bindings = [...$bindings, ...$onlineIds, $nowTimestamp];
+        }
+
+        $sql .= " WHERE id IN ({$idPlaceholders})";
+        $bindings = [...$bindings, ...$userIds];
+        DB::update($sql, $bindings);
+
+        return count($userIds);
     }
 }
